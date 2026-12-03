@@ -48,6 +48,9 @@ walk_amplitude = 0.0
 KP = 20.0
 KD = 0.0
 
+PIXEL_STEP = 45.0
+YAW_STEP = 0.015
+
 VISION_INTERVAL = 0.1
 last_vision_time = 0.0
 
@@ -84,8 +87,6 @@ def get_walking_pose(current_time, current_yaw, target_yaw):
     return base_pose
 
 def controller(data, model, current_target_yaw):
-# dobbiamo accorciare i radianti e i pixel e rendere lo 
-                    # zampettio del robot più naturale e fluido.
     global walk_phase, walk_amplitude
 
     qw, qx, qy, qz = data.qpos[3], data.qpos[4], data.qpos[5], data.qpos[6]
@@ -95,15 +96,15 @@ def controller(data, model, current_target_yaw):
     while yaw_error > math.pi: yaw_error -= 2 * math.pi
     while yaw_error < -math.pi: yaw_error += 2 * math.pi
 
-    needs_turning = abs(yaw_error) > 0.05
+    needs_turning = abs(yaw_error) > 0.004
 
     if needs_turning:
-        data.qvel[5] = math.copysign(0.8, yaw_error)
+        data.qvel[5] = math.copysign(0.35, yaw_error)
         walk_phase += 0.25
         walk_amplitude = 1.0
     else:
         data.qvel[5] = 0.0
-        walk_amplitude += (0.0 - walk_amplitude) * 0.1
+        walk_amplitude += (0.0 - walk_amplitude) * 0.15
 
     data.qvel[0] = 0.0
     data.qvel[1] = 0.0
@@ -112,18 +113,23 @@ def controller(data, model, current_target_yaw):
     data.qvel[4] = 0.0
 
     dynamic_pose = neutral_pose.copy()
-    swing_1 = math.sin(walk_phase) * walk_amplitude
-    swing_2 = math.sin(walk_phase + math.pi) * walk_amplitude
+    
+    if walk_amplitude > 0.01:
+        swing_1 = math.sin(walk_phase) * walk_amplitude
+        swing_2 = math.sin(walk_phase + math.pi) * walk_amplitude
 
-    dynamic_pose[1] += swing_1 * 1.5
-    dynamic_pose[2] -= swing_1 * 1.2
-    dynamic_pose[10] += swing_1 * 1.5
-    dynamic_pose[11] -= swing_1 * 1.2
+        # Zampe anteriori (indici 0,1,2) e posteriori (indici 9,10,11)
+        # Coppia 1: zampa anteriore destra (0) + posteriore sinistra (9)
+        dynamic_pose[1] += swing_1 * 1.5
+        dynamic_pose[2] -= swing_1 * 1.2
+        dynamic_pose[10] += swing_1 * 1.5
+        dynamic_pose[11] -= swing_1 * 1.2
 
-    dynamic_pose[4] += swing_2 * 1.5
-    dynamic_pose[5] -= swing_2 * 1.2
-    dynamic_pose[7] += swing_2 * 1.5
-    dynamic_pose[8] -= swing_2 * 1.2
+        # Coppia 2: zampa anteriore sinistra (3) + posteriore destra (6)
+        dynamic_pose[4] += swing_2 * 1.5
+        dynamic_pose[5] -= swing_2 * 1.2
+        dynamic_pose[7] += swing_2 * 1.5
+        dynamic_pose[8] -= swing_2 * 1.2
 
     for i in range(model.nu):
         current_q = data.qpos[7 + i]
@@ -175,8 +181,8 @@ print("=" * 50)
 print("\nAvvio simulazione...")
 
 with mujoco.viewer.launch_passive(model, data) as viewer:
-    viewer.cam.distance = 1.5
-    viewer.cam.elevation = -5.0
+    viewer.cam.distance = 2.0
+    viewer.cam.elevation = -4.0
     
     while viewer.is_running():
         step_start = time.perf_counter()
@@ -207,7 +213,10 @@ with mujoco.viewer.launch_passive(model, data) as viewer:
                     
                     dist = math.sqrt((fx - cx)**2 + (fy - cy)**2)
                     offset = fx - cx
-                    target_yaw = -(offset / 25.0) * 0.010
+
+                    # Scatti discreti: un passo di yaw ogni 45 px superati
+                    steps = int(abs(offset) // PIXEL_STEP)
+                    target_yaw = -math.copysign(steps * YAW_STEP, offset) if steps > 0 else 0.0
                     
                     model.geom_rgba[headlight_left_id] = [1.0, 1.0, 1.0, 1.0]
                     model.geom_rgba[headlight_right_id] = [1.0, 1.0, 1.0, 1.0]
